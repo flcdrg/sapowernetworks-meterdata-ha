@@ -37,11 +37,15 @@ def test_redact_mapping_recurses_into_nested_lists_and_dicts() -> None:
             ]
         },
         "username": "user@example.com",
+        "title": "portal-account",
+        "unique_id": "normalized-portal-account",
     }
 
     redacted = redact_mapping(payload)
 
     assert redacted["username"] == "<redacted>"
+    assert redacted["title"] == "<redacted>"
+    assert redacted["unique_id"] == "<redacted>"
     assert redacted["headers"][0] == "authorization=<redacted>"
     assert redacted["headers"][1]["note"] == "contact <redacted-email>"
     assert redacted["rpc"]["details"][0] == "nmi *******5678"

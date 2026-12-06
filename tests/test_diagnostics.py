@@ -34,6 +34,8 @@ async def test_config_entry_diagnostics_redacts_sensitive_values(
 
     diagnostics = await async_get_config_entry_diagnostics(hass, mock_config_entry)
 
+    assert diagnostics["config_entry"]["title"] == "<redacted>"
+    assert diagnostics["config_entry"]["unique_id"] == "<redacted>"
     assert diagnostics["config_entry"]["data"]["username"] == "<redacted>"
     assert diagnostics["config_entry"]["data"]["password"] == "<redacted>"
     assert diagnostics["coordinator_data"]["nmis"] == "<redacted>"
