@@ -37,8 +37,8 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           jq --arg version "$VERSION" '.version = $version' \
-            custom_components/bureau_of_meteorology/manifest.json > manifest.json.tmp
-          mv manifest.json.tmp custom_components/bureau_of_meteorology/manifest.json
+            custom_components/sapowernetworks/manifest.json > manifest.json.tmp
+          mv manifest.json.tmp custom_components/sapowernetworks/manifest.json
 
       - name: Create release branch and pull request
         env:
@@ -49,7 +49,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$branch"
-          git add custom_components/bureau_of_meteorology/manifest.json
+          git add custom_components/sapowernetworks/manifest.json
           git commit -m "chore(release): v${VERSION}"
           git push --set-upstream origin "$branch"
           gh pr create \
