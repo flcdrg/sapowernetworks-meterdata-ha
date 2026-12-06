@@ -146,13 +146,21 @@ Recorder is required because this integration writes external statistics directl
 ### Option 1: HACS (recommended)
 
 1. Open HACS in Home Assistant.
-2. Add this repository as a custom repository (category: Integration).
-3. Install SA Power Networks.
+2. Search for "SA Power Networks" and open the integration.
+3. Download it from the HACS default catalog.
 4. Restart Home Assistant.
 
-### Option 2: Manual install
+### Option 2: HACS custom repository
 
-1. Copy custom_components/sapowernetworks into your Home Assistant config custom_components directory.
+1. Open HACS in Home Assistant.
+2. Open the three-dot menu and select **Custom repositories**.
+3. Add `flcdrg/sapowernetworks-meterdata-ha` with category **Integration**.
+4. Install SA Power Networks.
+5. Restart Home Assistant.
+
+### Option 3: Manual install
+
+1. Copy `custom_components/sapowernetworks` into your Home Assistant `config/custom_components` directory.
 2. Restart Home Assistant.
 
 ## Configuration

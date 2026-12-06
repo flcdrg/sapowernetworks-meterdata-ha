@@ -51,6 +51,8 @@ def redact_mapping(data: dict[str, Any]) -> dict[str, Any]:
         "cookie",
         "token",
         "username",
+        "title",
+        "unique_id",
         "email",
         "nmi",
         "account",
