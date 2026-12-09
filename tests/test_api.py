@@ -15,6 +15,7 @@ from custom_components.sapowernetworks.api import (
     SAPowerNetworksApiClientAuthenticationError,
     SAPowerNetworksApiClientCommunicationError,
     SAPowerNetworksApiClientParseError,
+    SAPowerNetworksApiClientPasswordExpiredError,
     SAPowerNetworksApiClientSummaryRetrievalError,
     _is_summary_csv_payload,
     _merge_csv_chunks,
@@ -414,6 +415,44 @@ async def test_download_accumulated_summary_falls_back_when_rpc_returns_nem12(
     )
 
     assert result == form_payload
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "end",
+    [datetime(2024, 2, 1, tzinfo=UTC), datetime(2027, 1, 1, tzinfo=UTC)],
+)
+async def test_download_accumulated_summary_propagates_password_expiry(
+    monkeypatch, end: datetime
+) -> None:
+    """Password expiry must bypass both full-range and chunked form fallbacks."""
+    fake_secret = "synthetic-test-value"
+    client = SAPowerNetworksApiClient(
+        username="user@example.com",
+        password=fake_secret,
+        session=None,  # type: ignore[arg-type]
+    )
+    error = SAPowerNetworksApiClientPasswordExpiredError("Password expired")
+
+    async def _expired_rpc(**_kwargs: Any) -> Never:
+        raise error
+
+    async def _fail_form(*_args: Any, **_kwargs: Any) -> Never:
+        msg = "Password expiry must not invoke form fallback"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(client, "_data_from_method", _expired_rpc)
+    monkeypatch.setattr(client, "_download_accumulated_summary_csv_form", _fail_form)
+    monkeypatch.setattr(
+        client, "_download_accumulated_summary_csv_form_chunked", _fail_form
+    )
+
+    with pytest.raises(SAPowerNetworksApiClientPasswordExpiredError) as exc_info:
+        await client.download_accumulated_summary_csv(
+            "20012345678", datetime(2024, 1, 1, tzinfo=UTC), end
+        )
+
+    assert exc_info.value is error
 
 
 @pytest.mark.asyncio
@@ -876,6 +915,90 @@ async def test_accumulated_summary_full_window_does_not_retry_retrieval_error(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["rpc", "form_get", "form_post"])
+async def test_portal_responses_detect_password_expiry(
+    monkeypatch, operation: str
+) -> None:
+    """Expiry responses must stop parsing and retries, even with a cached login."""
+    expired_page = "<html><head><title>Change Password</title></head></html>"
+    form_page = (
+        '<input type="hidden" '
+        'name="com.salesforce.visualforce.ViewState" value="view-state">'
+        '<input type="hidden" '
+        'name="com.salesforce.visualforce.ViewStateMAC" value="mac">'
+    )
+    expected_methods = ["POST"] if operation == "rpc" else ["GET"]
+    if operation == "form_post":
+        expected_methods.append("POST")
+
+    class _FakeResponse:
+        status = 200
+
+        def __init__(self, body: str) -> None:
+            self._body = body
+            self.headers = {"Content-Type": "text/html"}
+
+        async def __aenter__(self) -> Self:
+            return self
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+        async def text(self) -> str:
+            return self._body
+
+    class _FakeSession:
+        def __init__(self) -> None:
+            self.methods: list[str] = []
+
+        def request(self, method: str, *_args: Any, **_kwargs: Any) -> _FakeResponse:
+            self.methods.append(method)
+            assert self.methods == expected_methods[: len(self.methods)]
+            body = (
+                form_page
+                if operation == "form_post" and method == "GET"
+                else expired_page
+            )
+            return _FakeResponse(body)
+
+    session = _FakeSession()
+    fake_secret = "synthetic-test-value"
+    client = SAPowerNetworksApiClient(
+        username="user@example.com",
+        password=fake_secret,
+        session=session,  # type: ignore[arg-type]
+    )
+    client._is_authenticated = True
+
+    async def _resolve_method(**_kwargs: Any) -> SalesforceMethod:
+        return SalesforceMethod(
+            action="Controller",
+            service="meterdata/apexremote",
+            vid="vid",
+            csrf="csrf",
+            ns="",
+            ver="35",
+            authorization="auth",
+        )
+
+    monkeypatch.setattr(client, "resolve_method", _resolve_method)
+
+    if operation == "rpc":
+        request = client._data_from_method("apex/dashboard", "downloadNMIData", None)
+    else:
+        request = client._download_accumulated_summary_csv_form_chunked(
+            "20012345678",
+            datetime(2024, 1, 1, tzinfo=UTC),
+            datetime(2024, 2, 1, tzinfo=UTC),
+        )
+    with pytest.raises(SAPowerNetworksApiClientPasswordExpiredError):
+        await request
+
+    assert session.methods == expected_methods
+    assert client._is_authenticated is False
+
+
+@pytest.mark.asyncio
 async def test_accumulated_summary_form_rejects_unexpected_nonempty_payload(
     monkeypatch,
 ) -> None:
@@ -982,6 +1105,56 @@ async def test_portal_network_errors_are_normalized(
             await _make_request()
 
         assert isinstance(raised.value.__cause__, network_error_type)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("authenticated", [False, True])
+async def test_expired_password_requests_reauth_without_retry(
+    *, authenticated: bool
+) -> None:
+    """The portal password-change page must stop sync without another login."""
+
+    class _FakeResponse:
+        status = 200
+
+        async def __aenter__(self) -> Self:
+            return self
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+        async def text(self) -> str:
+            return (
+                '<html lang="en-US"><head><title>Change Password</title></head></html>'
+            )
+
+    class _FakeSession:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def request(self, method: str, *_args: Any, **_kwargs: Any) -> _FakeResponse:
+            self.calls += 1
+            assert method == "GET"
+            assert self.calls == 1, "Password expiry must not trigger another login"
+            return _FakeResponse()
+
+    session = _FakeSession()
+    fake_secret = "synthetic-test-value"
+    client = SAPowerNetworksApiClient(
+        username="user@example.com",
+        password=fake_secret,
+        session=session,  # type: ignore[arg-type]
+    )
+    client._is_authenticated = authenticated
+
+    with pytest.raises(
+        SAPowerNetworksApiClientAuthenticationError,
+        match=r"password.*expired.*customer portal",
+    ):
+        await client.get_nmi_assignments()
+
+    assert session.calls == 1
+    assert client._is_authenticated is False
 
 
 @pytest.mark.asyncio

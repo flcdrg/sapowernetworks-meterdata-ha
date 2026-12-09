@@ -71,6 +71,12 @@ class SAPowerNetworksApiClientAuthenticationError(SAPowerNetworksApiClientError)
     """Exception to indicate an authentication error."""
 
 
+class SAPowerNetworksApiClientPasswordExpiredError(
+    SAPowerNetworksApiClientAuthenticationError
+):
+    """Exception for a mandatory portal password change."""
+
+
 class SAPowerNetworksApiClientParseError(SAPowerNetworksApiClientError):
     """Exception to indicate unexpected portal page shape."""
 
@@ -262,6 +268,8 @@ class SAPowerNetworksApiClient:
             csv = self._extract_results_string(response, "downloadNMIData")
             if _is_summary_csv_payload(csv):
                 return csv
+        except SAPowerNetworksApiClientPasswordExpiredError:
+            raise
         except SAPowerNetworksApiClientError:
             pass
 
@@ -355,6 +363,7 @@ class SAPowerNetworksApiClient:
                 "page request",
             )
             html = await response.text()
+            self._check_password_expired(html)
 
         hidden_inputs = self._extract_hidden_inputs(html)
         if (
@@ -396,6 +405,7 @@ class SAPowerNetworksApiClient:
                 "form submission",
             )
             content = await response.text()
+            self._check_password_expired(content)
             if content.strip() and not _is_summary_csv_payload(content):
                 content_type = (
                     response.headers.get("Content-Type", "unknown")
@@ -439,6 +449,17 @@ class SAPowerNetworksApiClient:
         await self._perform_login()
         self._is_authenticated = True
 
+    def _check_password_expired(self, page: str) -> None:
+        """Reject the portal's mandatory password-change page."""
+        if re.search(r"<title>\s*Change Password\s*</title>", page, re.IGNORECASE):
+            self._is_authenticated = False
+            msg = (
+                "Your SA Power Networks password has expired. Change it in the "
+                "SA Power Networks customer portal, then reauthenticate "
+                "in Home Assistant."
+            )
+            raise SAPowerNetworksApiClientPasswordExpiredError(msg)
+
     async def _session_appears_authenticated(self) -> bool:
         """Check whether this client's HTTP session has a valid portal login."""
         dashboard_url = urljoin(PORTAL_BASE_URL + "/meterdata/", CAD_DASHBOARD_PATH)
@@ -454,6 +475,7 @@ class SAPowerNetworksApiClient:
         except SAPowerNetworksApiClientCommunicationError:
             return False
 
+        self._check_password_expired(page)
         return bool(self._extract_vf_json(page))
 
     async def _perform_login(self) -> None:
@@ -472,6 +494,7 @@ class SAPowerNetworksApiClient:
                 raise SAPowerNetworksApiClientCommunicationError(msg)
             login_page = await response.text()
 
+        self._check_password_expired(login_page)
         hidden_inputs = self._extract_hidden_inputs(login_page)
         view_state = hidden_inputs.get(self._VIEWSTATE)
         view_state_mac = hidden_inputs.get(self._VIEWSTATE_MAC)
@@ -533,6 +556,7 @@ class SAPowerNetworksApiClient:
                 raise SAPowerNetworksApiClientCommunicationError(msg)
             body = await response.text()
 
+        self._check_password_expired(body)
         redirect = self._extract_redirect_link(body)
         if not redirect:
             msg = "Login redirect missing; credentials may be invalid"
@@ -547,6 +571,7 @@ class SAPowerNetworksApiClient:
             if response.status >= self._HTTP_BAD_REQUEST:
                 msg = f"Redirect follow failed: {response.status}"
                 raise SAPowerNetworksApiClientAuthenticationError(msg)
+            self._check_password_expired(await response.text())
 
     async def _data_from_method(
         self,
@@ -562,6 +587,8 @@ class SAPowerNetworksApiClient:
                 return await self.invoke_rpc(
                     path=path, method_name=method_name, ctx=ctx, data=data
                 )
+            except SAPowerNetworksApiClientPasswordExpiredError:
+                raise
             except (
                 SAPowerNetworksApiClientAuthenticationError,
                 SAPowerNetworksApiClientParseError,
@@ -592,6 +619,7 @@ class SAPowerNetworksApiClient:
         async with self._request("GET", url) as response:
             text = await response.text()
 
+        self._check_password_expired(text)
         vf_json = self._extract_vf_json(text)
         if not vf_json:
             self._debug(
@@ -639,6 +667,7 @@ class SAPowerNetworksApiClient:
             },
         ) as response:
             response_text = await response.text()
+            self._check_password_expired(response_text)
 
         try:
             parsed = json.loads(response_text)
