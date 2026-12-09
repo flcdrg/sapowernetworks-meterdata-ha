@@ -55,7 +55,7 @@ Important: this integration currently imports statistics to Recorder and does no
 
   | Stream      | Typical meter type                                                | Meaning                                                                                                                                                                                           |
   | ----------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | Interval    | Smart meter (interval-capable)                                    | Detailed NEM12 interval readings (for example, 5/15/30-minute source intervals) grouped into fully covered hourly Recorder statistics per channel.                                                  |
+  | Interval    | Smart meter (interval-capable)                                    | Detailed NEM12 interval readings (for example, 5/15/30-minute source intervals) grouped into fully covered hourly Recorder statistics per channel.                                                |
   | Accumulated | Non-smart/accumulation meter (or summary-only feed)               | Summary CSV period totals imported as period-based statistics (one point per summary period end date) for accumulated import/export channels.                                                     |
   | Combined    | Handover from accumulated history to interval smart-meter history | A single import timeline that stitches accumulated import points to interval import points when they are consecutive (interval starts at or after the accumulated end, with at most a 1-day gap). |
 
@@ -213,6 +213,14 @@ If login fails, check Home Assistant logs for:
 - HTTP 401/403: credentials rejected
 - HTTP 503: portal unavailable or maintenance page
 - Portal shape/parse errors after portal changes
+
+### Password expired
+
+If the portal requires a password change, the integration stops retrying and
+requests reauthentication. Change your password in the SA Power Networks customer
+portal first. Then go to Settings -> Devices & Services -> SA Power Networks,
+select Reconfigure on the authentication warning, and enter the new password.
+Existing imported statistics are preserved.
 
 ### No statistics appear in Energy Dashboard
 
